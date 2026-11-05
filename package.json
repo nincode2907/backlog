@@ -1,0 +1,28 @@
+{
+  "name": "backlog-local",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "next dev -p 16000",
+    "build": "next build",
+    "start": "next start -p 16000",
+    "typecheck": "tsc --noEmit",
+    "worker": "node src/worker/index.ts",
+    "sync": "node src/worker/index.ts --once",
+    "seed:demo": "node scripts/seed-demo.ts"
+  },
+  "dependencies": {
+    "next": "^16.4.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.0.2"
+  }
+}
