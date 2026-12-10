@@ -4,7 +4,7 @@ Dashboard local tổng hợp dự án và task từ Backlog (`datan.backlog.com`
 
 ```text
 Backlog API ─┐
-             ├─► worker (sync mỗi 5 phút) ──► SQLite (volume) ◄── web (Next.js, :16000)
+             ├─► worker (sync mỗi 15 phút) ──► SQLite (volume) ◄── web (Next.js, :16000)
 GitLab API ──┘
 ```
 
@@ -19,7 +19,7 @@ open http://127.0.0.1:16000
 docker compose logs -f worker
 ```
 
-Sửa `.env` xong chạy lại `docker compose up -d` để container nhận cấu hình mới.
+Sửa `.env` xong chạy `docker compose up -d --force-recreate` để container nhận cấu hình mới. Chu kỳ đồng bộ: `SYNC_INTERVAL_MINUTES` (mặc định 15 phút).
 
 ## AI
 
@@ -32,6 +32,10 @@ docker compose run --rm --no-deps worker node src/worker/ai-check.ts
 - Gateway Codex từ chối `max_tokens` và `temperature`, nên client không gửi hai trường này.
 - Gateway chỉ chạy 2 request cùng lúc và dùng chung với soul-core, nên client gửi tuần tự từng request. HTTP 429 nghĩa là hàng đợi gateway đầy.
 - Nội dung task gửi qua Codex CLI đã đăng nhập ChatGPT, tức là đi ra khỏi máy.
+- Worker có vòng AI chạy nền, song song với vòng sync: mỗi lần một task, gồm bản dịch sát nghĩa (Nhật/Anh → Việt, theo từng đoạn) và bản diễn giải dễ hiểu (JSON: tóm tắt, diễn giải, hiện trạng, việc còn lại, rủi ro). Trạng thái, ngày, MR do code tính rồi đưa vào prompt dưới dạng FACTS; AI không tự đếm.
+- Cache: bản dịch theo hash từng đoạn, bản diễn giải theo hash đầu vào. Task không đổi thì không gọi lại AI.
+- Ưu tiên: task vừa mở trên trang `/tasks/<MÃ>` lên đầu hàng đợi, rồi tới task chưa đóng cập nhật trong `AI_AUTO_DAYS` ngày. Lỗi thì lùi 10 phút, 20, 40… tối đa 6 giờ.
+- Chạy AI cho một task để kiểm tra: `docker compose exec worker node src/worker/ai-task.ts CR-1537`.
 
 ## Chạy local không Docker
 
@@ -44,6 +48,11 @@ DATA_DIR=./data-demo npm run dev         # http://127.0.0.1:16000
 npm run sync                             # sync một lần với dữ liệu thật (cần .env)
 npm run typecheck
 ```
+
+## Báo cáo
+
+Trang `/reports`: chọn phạm vi (tất cả, một dự án, một người) và khoảng thời gian (7/14/30 ngày, tháng này, tháng trước, tự chọn).
+Số liệu do SQL tính ngay khi bấm tạo (task mới, bắt đầu làm, chuyển nghiệm thu, hoàn tất, bị trả lại, MR mở/merge/lên production, hiện trạng, cần chú ý, theo người, task có hoạt động). Worker gửi số liệu đó cho AI để viết tổng quan, điểm nổi bật, rủi ro, đề xuất; code ghép thành markdown, tải về tại `/reports/<id>/md`. AI lỗi thì báo cáo vẫn có phần số liệu.
 
 ## Liên kết task–MR và "Cần chú ý"
 
