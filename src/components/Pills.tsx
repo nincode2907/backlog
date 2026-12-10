@@ -1,8 +1,9 @@
 import Link from 'next/link';
+import type { ReactNode } from 'react';
 
 export interface Pill {
   label: string;
-  count: number;
+  count?: number;
   href: string;
   active: boolean;
   color?: string;
@@ -16,18 +17,20 @@ export function Pills({ pills }: { pills: Pill[] }) {
         <Link key={pill.label} href={pill.href} className={`pill${pill.active ? ' is-active' : ''}`}>
           {pill.color && <span className="dot" style={{ background: pill.color }} />}
           {pill.tone && <span className={`dot dot-${pill.tone}`} />}
-          {pill.label} <span className="pill-count">{pill.count}</span>
+          {pill.label} {pill.count !== undefined && <span className="pill-count">{pill.count}</span>}
         </Link>
       ))}
     </div>
   );
 }
 
-export function StatCard({ label, value, hint, tone }: { label: string; value: number | string; hint?: string; tone?: 'danger' }) {
+export function StatCard({ label, value, hint, tone }: { label: string; value: number | string; hint?: ReactNode; tone?: 'danger' }) {
   return (
     <div className="stat">
       <span className="eyebrow">{label}</span>
-      <strong className={tone === 'danger' && Number(value) > 0 ? 'is-danger' : undefined}>{value}</strong>
+      <strong className={[tone === 'danger' && Number(value) > 0 ? 'is-danger' : '', typeof value === 'string' ? 'is-text' : ''].filter(Boolean).join(' ') || undefined}>
+        {value}
+      </strong>
       {hint && <span className="stat-hint">{hint}</span>}
     </div>
   );

@@ -1,14 +1,17 @@
 import type { Metadata } from 'next';
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
+import { NavProgress } from '@/components/NavProgress';
+import { RecentHighlight } from '@/components/RecentHighlight';
 import { Sidebar } from '@/components/Sidebar';
+import { Toaster } from '@/components/Toaster';
 import { listProjectStats } from '@/lib/queries';
 import './globals.css';
 
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'Backlog Local',
-  description: 'Tổng quan dự án và task từ Backlog',
+  title: { default: 'Backlog Local', template: '%s · Backlog Local' },
+  description: 'Tình hình dự án và task từ Backlog, GitLab, có bản dịch và tóm tắt AI',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -20,6 +23,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <Sidebar projects={projects} />
           <main className="panel main">{children}</main>
         </div>
+        <Toaster />
+        <Suspense>
+          <RecentHighlight />
+          <NavProgress />
+        </Suspense>
       </body>
     </html>
   );

@@ -13,6 +13,12 @@ interface Search {
   old?: string;
 }
 
+export async function generateMetadata({ params }: { params: Promise<{ key: string }> }) {
+  const { key } = await params;
+  const project = getProjectStats(decodeURIComponent(key));
+  return { title: project ? `${project.projectKey} · ${project.name}` : 'Không tìm thấy dự án' };
+}
+
 export default async function ProjectPage({ params, searchParams }: { params: Promise<{ key: string }>; searchParams: Promise<Search> }) {
   const { key } = await params;
   const search = await searchParams;
@@ -79,14 +85,14 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         {issues.map((issue) => {
           const overdue = !issue.isClosed && issue.dueDate !== null && issue.dueDate < today;
           return (
-            <li key={issue.id} className="row issue-row">
-              <a className="mono key" href={`${config.backlog.spaceUrl}/view/${issue.issueKey}`} target="_blank" rel="noreferrer">
+            <li key={issue.id} className="row issue-row" data-track={issue.issueKey}>
+              <Link className="mono key" href={`/tasks/${issue.issueKey}`}>
                 {issue.issueKey}
-              </a>
+              </Link>
               <span className="row-main">
-                <span className="row-title" title={issue.summary}>
+                <Link className="row-title" href={`/tasks/${issue.issueKey}`} title={issue.summary}>
                   {issue.summary}
-                </span>
+                </Link>
                 <span className="row-sub">
                   {issue.assigneeName ?? 'Chưa gán'}
                   {issue.issueType ? ` · ${issue.issueType}` : ''}

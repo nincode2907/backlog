@@ -5,6 +5,8 @@ import { config } from '@/lib/config';
 import { formatDateTime } from '@/lib/format';
 import { ATTENTION_META, countOpenMrs, getSyncInfo, listAttention, listPeople, listProjectStats, type AttentionType } from '@/lib/queries';
 
+export const metadata = { title: { absolute: 'Tổng quan · Backlog Local' } };
+
 const TYPES = Object.keys(ATTENTION_META) as AttentionType[];
 const LIST_LIMIT = 200;
 
@@ -112,7 +114,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
           {TYPES.map((key) => {
             const list = forPerson.filter((item) => item.type === key);
             return (
-              <Link key={key} href={hrefWith(search, { a: key })} className={`card tone-${ATTENTION_META[key].tone}`}>
+              <Link key={key} href={hrefWith(search, { a: key })} className={`card tone-${ATTENTION_META[key].tone}`} data-track={`attn:${key}`}>
                 <span className="card-head">
                   <span className={`dot dot-${ATTENTION_META[key].tone}`} />
                   <span className="card-title">{ATTENTION_META[key].label}</span>
@@ -147,7 +149,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
           </thead>
           <tbody>
             {people.map((row) => (
-              <tr key={row.name} className={person === row.name ? 'is-active' : undefined}>
+              <tr key={row.name} className={person === row.name ? 'is-active' : undefined} data-track={`person:${row.name}`}>
                 <td>
                   <Link href={hrefWith(search, { p: person === row.name ? undefined : row.name })}>{row.name}</Link>
                 </td>
@@ -166,7 +168,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       <ul className="rows">
         {projects.map((project) => (
           <li key={project.id}>
-            <Link href={`/projects/${project.projectKey}`} className="row project-row">
+            <Link href={`/projects/${project.projectKey}`} className="row project-row" data-track={`project:${project.projectKey}`}>
               <span className="mono key">{project.projectKey}</span>
               <span className="row-main">
                 <span className="row-title">{project.name}</span>

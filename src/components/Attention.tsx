@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { ageText } from '@/lib/format';
 import { ATTENTION_META, type AttentionItem, type MrBrief } from '@/lib/queries';
 
@@ -39,19 +40,25 @@ export function MrChips({ mrs, limit = 3 }: { mrs: MrBrief[]; limit?: number }) 
 export function AttentionRow({ item, backlogUrl }: { item: AttentionItem; backlogUrl: string }) {
   const meta = ATTENTION_META[item.type];
   return (
-    <li className="row attention-row">
+    <li className="row attention-row" data-track={item.issueKey ?? item.mrs[0]?.ref}>
       <span className={`dot dot-${meta.tone}`} title={meta.label} />
       {item.issueKey ? (
-        <a className="mono key" href={`${backlogUrl}/view/${item.issueKey}`} target="_blank" rel="noreferrer">
+        <Link className="mono key" href={`/tasks/${item.issueKey}`} title={`Mở chi tiết (Backlog: ${backlogUrl}/view/${item.issueKey})`}>
           {item.issueKey}
-        </a>
+        </Link>
       ) : (
         <span className="mono key is-muted">GitLab</span>
       )}
       <span className="row-main">
-        <span className="row-title" title={item.title}>
-          {item.title}
-        </span>
+        {item.issueKey ? (
+          <Link className="row-title" href={`/tasks/${item.issueKey}`} title={item.title}>
+            {item.title}
+          </Link>
+        ) : (
+          <span className="row-title" title={item.title}>
+            {item.title}
+          </span>
+        )}
         <span className="row-sub">
           {[item.person ?? 'Chưa gán', item.detail].filter(Boolean).join(' · ')}
         </span>
