@@ -1,6 +1,10 @@
+import { cached } from './cache.ts';
 import { config } from './config.ts';
 import { getDb, getState } from './db.ts';
 import { todayVN } from './format.ts';
+import { GROUP_LABEL, type StatusGroup } from './task-doc.ts';
+
+export { GROUP_LABEL, type StatusGroup };
 
 export interface StatusCount {
   name: string;
@@ -23,8 +27,6 @@ export interface ProjectStats {
   stale: number;
   statuses: StatusCount[];
 }
-
-export type StatusGroup = 'todo' | 'doing' | 'review' | 'closed' | 'other';
 
 export interface MrBrief {
   ref: string;
@@ -53,15 +55,6 @@ export interface IssueRow {
 export const FALLBACK_COLOR = '#8a94a6';
 export const CLOSED_FILTER = '__closed';
 const DAY_MS = 86_400_000;
-
-// Nhãn tiếng Việt theo nhóm trạng thái; tên gốc Backlog vẫn hiện kèm.
-export const GROUP_LABEL: Record<StatusGroup, string> = {
-  todo: 'Chưa làm',
-  doing: 'Đang làm',
-  review: 'Chờ nghiệm thu',
-  closed: 'Hoàn tất',
-  other: 'Khác',
-};
 
 const ids = (list: number[]) => list.join(',');
 /** Biểu thức SQL trả nhóm trạng thái. ID đã được ép về số nguyên trong config nên nối chuỗi an toàn. */
@@ -92,7 +85,10 @@ export function topStage(envBranches: string): string | null {
   return ENV_ORDER.find((name) => list.includes(name)) ?? null;
 }
 
-export function listProjectStats(): ProjectStats[] {
+/** Thống kê theo dự án (có cache theo lượt đồng bộ). */
+export const listProjectStats = (): ProjectStats[] => cached('projectStats', 'sync', computeProjectStats);
+
+function computeProjectStats(): ProjectStats[] {
   const db = getDb();
   const today = todayVN();
   const weekAgo = daysAgo(7);
@@ -261,7 +257,11 @@ export const TASK_ATTENTION: AttentionType[] = ['merged_open', 'done_open_mr', '
 
 const REVIEW_LABELS = ['ai-review::clean', 'ai-review::suggestions', 'ai-review::needs-changes', 'ai-review::blocker'];
 
-export function listAttention(includeStale = false): AttentionItem[] {
+/** Danh sách cần chú ý (có cache theo lượt đồng bộ). Kết quả dùng chung: không sửa trực tiếp mảng trả về. */
+export const listAttention = (includeStale = false): AttentionItem[] =>
+  cached(`attention:${includeStale}`, 'sync', () => computeAttention(includeStale));
+
+function computeAttention(includeStale: boolean): AttentionItem[] {
   const db = getDb();
   const stale = staleBefore();
   const items: AttentionItem[] = [];
@@ -432,8 +432,19 @@ export interface PersonRow {
   attention: number;
 }
 
+const peopleCache = new WeakMap<AttentionItem[], PersonRow[]>();
+
 /** Khối lượng theo người được giao trên Backlog. MR tính qua task được giao (tên GitLab và Backlog khác nhau). */
 export function listPeople(attention: AttentionItem[]): PersonRow[] {
+  // Danh sách cần chú ý lấy từ cache nên cùng một mảng cho tới lượt đồng bộ sau: tính một lần cho mỗi mảng.
+  const hit = peopleCache.get(attention);
+  if (hit) return hit;
+  const rows = computePeople(attention);
+  peopleCache.set(attention, rows);
+  return rows;
+}
+
+function computePeople(attention: AttentionItem[]): PersonRow[] {
   const db = getDb();
   const rows = db
     .prepare(
