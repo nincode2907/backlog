@@ -1,6 +1,8 @@
 import { config } from './config.ts';
 import { getDb, getState, inTransaction, setState } from './db.ts';
-import { branchesContaining, getVersion, groupMergeRequestPages, listGroupProjects, listPipelines, type GitlabPipeline } from './gitlab.ts';
+import { branchesContaining, getVersion, groupMergeRequestPages, listGroupProjects, listMrNotes, listPipelines, type GitlabPipeline } from './gitlab.ts';
+import { parseReview } from './review-parse.ts';
+import type { ChangeItem } from './changes.ts';
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -23,6 +25,9 @@ export interface GitlabSummary {
   mergeRequests: number;
   pipelines: number;
   stagesChecked: number;
+  reviews: number;
+  /** MR mới, merge, đóng hoặc cập nhật so với lần trước (kèm link). */
+  changedMrs: ChangeItem[];
 }
 
 type Log = (message: string) => void;
@@ -43,7 +48,7 @@ async function syncProjects(syncedAt: string): Promise<number> {
   return projects.length;
 }
 
-async function syncMergeRequests(syncedAt: string): Promise<number> {
+async function syncMergeRequests(syncedAt: string, changed: GitlabSummary['changedMrs']): Promise<number> {
   const db = getDb();
   const previous = getState('gitlab_mr_updated_after');
   // Lùi 10 phút để không sót MR cập nhật đúng lúc đang sync.
@@ -58,11 +63,25 @@ async function syncMergeRequests(syncedAt: string): Promise<number> {
        merge_sha = excluded.merge_sha, synced_at = excluded.synced_at`,
   );
 
+  const before = db.prepare('SELECT updated_at AS updatedAt, state FROM gl_merge_requests WHERE id = ?');
+  const pathOf = db.prepare('SELECT path FROM gl_projects WHERE id = ?');
   let count = 0;
   let maxUpdated = previous ?? since;
   for await (const page of groupMergeRequestPages(since)) {
     inTransaction(db, () => {
       for (const mr of page) {
+        const old = before.get(mr.id) as { updatedAt: string; state: string } | undefined;
+        if (previous && old?.updatedAt !== mr.updated_at) {
+          const path = (pathOf.get(mr.project_id) as { path: string } | undefined)?.path ?? String(mr.project_id);
+          const kind: ChangeItem['kind'] = !old
+            ? 'mr_opened'
+            : old.state !== mr.state && mr.state === 'merged'
+              ? 'mr_merged'
+              : old.state !== mr.state && mr.state === 'closed'
+                ? 'mr_closed'
+                : 'mr_updated';
+          changed.push({ kind, ref: `${path.split('/').pop()}!${mr.iid}`, url: mr.web_url, title: mr.title, who: mr.author?.name ?? null, to: mr.state });
+        }
         upsert.run(
           mr.id,
           mr.project_id,
@@ -178,6 +197,38 @@ async function checkStages(log: Log): Promise<number> {
   return checked;
 }
 
+// Kết quả bot ai-review: chỉ đọc lại note khi MR có nhãn ai-review và đã thay đổi kể từ lần đọc trước.
+async function syncReviews(log: Log): Promise<number> {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT m.id, m.project_id AS projectId, m.iid, m.updated_at AS updatedAt
+       FROM gl_merge_requests m LEFT JOIN gl_mr_reviews r ON r.mr_id = m.id
+       WHERE m.labels LIKE '%ai-review::%' AND m.state <> 'closed' AND (r.mr_id IS NULL OR r.mr_updated_at <> m.updated_at)
+       ORDER BY m.updated_at DESC
+       LIMIT 150`,
+    )
+    .all() as Array<{ id: number; projectId: number; iid: number; updatedAt: string }>;
+  const upsert = db.prepare(
+    `INSERT INTO gl_mr_reviews (mr_id, mr_updated_at, items, fetched_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(mr_id) DO UPDATE SET mr_updated_at = excluded.mr_updated_at, items = excluded.items, fetched_at = excluded.fetched_at`,
+  );
+  let count = 0;
+  for (const row of rows) {
+    try {
+      const notes = await listMrNotes(row.projectId, row.iid);
+      const items = parseReview(
+        notes.filter((note) => !note.system).map((note) => ({ author: note.author.username, body: note.body, createdAt: note.created_at })),
+      );
+      upsert.run(row.id, row.updatedAt, JSON.stringify(items), new Date().toISOString());
+      count++;
+    } catch (error) {
+      log(`GitLab: không đọc được review của MR ${row.id}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return count;
+}
+
 export async function syncGitlab(log: Log = console.log): Promise<GitlabSummary> {
   // Kiểm tra phiên bản mỗi ngày một lần; các endpoint dùng ở đây có từ GitLab 13 trở lên.
   const versionCheckedAt = getState('gitlab_version_checked_at');
@@ -191,9 +242,11 @@ export async function syncGitlab(log: Log = console.log): Promise<GitlabSummary>
 
   const syncedAt = new Date().toISOString();
   const projects = await syncProjects(syncedAt);
-  const mergeRequests = await syncMergeRequests(syncedAt);
+  const changedMrs: GitlabSummary['changedMrs'] = [];
+  const mergeRequests = await syncMergeRequests(syncedAt, changedMrs);
   await detectCi();
   const pipelines = await syncPipelines();
   const stagesChecked = await checkStages(log);
-  return { projects, mergeRequests, pipelines, stagesChecked };
+  const reviews = await syncReviews(log);
+  return { projects, mergeRequests, pipelines, stagesChecked, reviews, changedMrs };
 }

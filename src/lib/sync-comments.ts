@@ -1,6 +1,7 @@
 import { config } from './config.ts';
 import { getDb, inTransaction } from './db.ts';
 import { listComments, type BacklogComment } from './backlog.ts';
+import type { ChangeItem } from './changes.ts';
 
 const DAY_MS = 86_400_000;
 // Các field dài mà changeLog chứa toàn văn cũ và mới: chỉ ghi lại là đã sửa.
@@ -11,6 +12,8 @@ export interface CommentSummary {
   comments: number;
   remaining: number;
   failed: number;
+  /** Bình luận mới so với lần lấy trước (không tính lần lấy đầu tiên của task). */
+  changes: ChangeItem[];
 }
 
 type Log = (message: string) => void;
@@ -35,6 +38,40 @@ export async function syncComments(log: Log = console.log): Promise<CommentSumma
     )
     .all(since) as Array<{ id: number; issueKey: string; updatedAt: string }>;
 
+  const summary: CommentSummary = { issues: 0, comments: 0, remaining: 0, failed: 0, changes: [] };
+  const batch = pending.slice(0, config.backlog.commentBatch);
+  summary.remaining = pending.length - batch.length;
+  for (const issue of batch) {
+    try {
+      const result = await syncIssueComments(issue);
+      summary.comments += result.count;
+      summary.changes.push(...result.newComments);
+      summary.issues++;
+    } catch (error) {
+      summary.failed++;
+      log(`Comment ${issue.issueKey}: lỗi ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return summary;
+}
+
+const snippet = (text: string) => {
+  const flat = text.replace(/!\[[^\]]*\]\[[^\]]*\]/g, '[ảnh]').replace(/\*\*|`|^#+\s*/gm, '').replace(/\s+/g, ' ').trim();
+  return flat.length > 140 ? `${flat.slice(0, 140)}…` : flat;
+};
+
+/** Lấy lại toàn bộ comment của một task và ghi lịch sử trạng thái. Trả số comment và các bình luận mới. */
+export async function syncIssueComments(issue: { id: number; issueKey: string; updatedAt: string }): Promise<{ count: number; newComments: ChangeItem[] }> {
+  const db = getDb();
+  const comments = await listComments(issue.issueKey);
+  const syncedBefore = !!db.prepare('SELECT 1 FROM comment_sync WHERE issue_id = ?').get(issue.id);
+  const known = new Set((db.prepare('SELECT id FROM comments WHERE issue_id = ?').all(issue.id) as Array<{ id: number }>).map((row) => row.id));
+  const title = (db.prepare('SELECT summary FROM issues WHERE id = ?').get(issue.id) as { summary: string } | undefined)?.summary ?? '';
+  const newComments: ChangeItem[] = syncedBefore
+    ? comments
+        .filter((comment) => !known.has(comment.id) && (comment.content ?? '').trim())
+        .map((comment) => ({ kind: 'comment' as const, key: issue.issueKey, title, who: comment.createdUser?.name ?? null, text: snippet(comment.content ?? '') }))
+    : [];
   const deleteComments = db.prepare('DELETE FROM comments WHERE issue_id = ?');
   const deleteChanges = db.prepare('DELETE FROM status_changes WHERE issue_id = ?');
   const insertComment = db.prepare(
@@ -48,31 +85,16 @@ export async function syncComments(log: Log = console.log): Promise<CommentSumma
      ON CONFLICT(issue_id) DO UPDATE SET issue_updated_at = excluded.issue_updated_at`,
   );
 
-  const summary: CommentSummary = { issues: 0, comments: 0, remaining: 0, failed: 0 };
-  const batch = pending.slice(0, config.backlog.commentBatch);
-  summary.remaining = pending.length - batch.length;
-  for (const issue of batch) {
-    let comments: BacklogComment[];
-    try {
-      comments = await listComments(issue.issueKey);
-    } catch (error) {
-      summary.failed++;
-      log(`Comment ${issue.issueKey}: lỗi ${error instanceof Error ? error.message : String(error)}`);
-      continue;
+  inTransaction(db, () => {
+    deleteComments.run(issue.id);
+    deleteChanges.run(issue.id);
+    for (const comment of comments) {
+      const changes = changesOf(comment);
+      insertComment.run(comment.id, issue.id, comment.createdUser?.name ?? null, comment.content ?? '', JSON.stringify(changes), comment.created, comment.updated);
+      const status = changes.find((change) => change.field === 'status');
+      if (status) insertChange.run(comment.id, issue.id, comment.created, status.from, status.to, comment.createdUser?.name ?? null);
     }
-    inTransaction(db, () => {
-      deleteComments.run(issue.id);
-      deleteChanges.run(issue.id);
-      for (const comment of comments) {
-        const changes = changesOf(comment);
-        insertComment.run(comment.id, issue.id, comment.createdUser?.name ?? null, comment.content ?? '', JSON.stringify(changes), comment.created, comment.updated);
-        const status = changes.find((change) => change.field === 'status');
-        if (status) insertChange.run(comment.id, issue.id, comment.created, status.from, status.to, comment.createdUser?.name ?? null);
-      }
-      markSynced.run(issue.id, issue.updatedAt);
-    });
-    summary.issues++;
-    summary.comments += comments.length;
-  }
-  return summary;
+    markSynced.run(issue.id, issue.updatedAt);
+  });
+  return { count: comments.length, newComments };
 }

@@ -136,6 +136,86 @@ CREATE TABLE IF NOT EXISTS issue_mr_links (
   PRIMARY KEY (issue_id, mr_id)
 );
 CREATE INDEX IF NOT EXISTS idx_links_mr ON issue_mr_links (mr_id);
+
+-- Kết quả bot ai-review của MR. items là JSON [{n, severity, title, file, state}].
+CREATE TABLE IF NOT EXISTS gl_mr_reviews (
+  mr_id         INTEGER PRIMARY KEY,
+  mr_updated_at TEXT NOT NULL,
+  items         TEXT NOT NULL DEFAULT '[]',
+  fetched_at    TEXT NOT NULL
+);
+
+-- Bản dịch theo hash đoạn văn gốc: đoạn không đổi thì không dịch lại.
+CREATE TABLE IF NOT EXISTS translations (
+  hash       TEXT PRIMARY KEY,
+  vi         TEXT NOT NULL,
+  model      TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+-- Bản diễn giải AI của task; input_hash khác hash hiện tại nghĩa là task đã đổi, cần làm lại.
+CREATE TABLE IF NOT EXISTS ai_explain (
+  issue_id   INTEGER PRIMARY KEY,
+  input_hash TEXT NOT NULL,
+  result     TEXT NOT NULL,
+  model      TEXT NOT NULL,
+  latency_ms INTEGER,
+  created_at TEXT NOT NULL
+);
+
+-- Hàng đợi ưu tiên: task Nin vừa mở trên giao diện.
+CREATE TABLE IF NOT EXISTS ai_requests (
+  issue_id     INTEGER PRIMARY KEY,
+  requested_at TEXT NOT NULL
+);
+
+-- Báo cáo AI. facts do code tính lúc tạo yêu cầu; worker viết phần nhận định (ai) rồi ghép markdown.
+-- status: queued | running | done | error
+CREATE TABLE IF NOT EXISTS reports (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  scope_type  TEXT NOT NULL,
+  scope_value TEXT,
+  label       TEXT NOT NULL,
+  date_from   TEXT NOT NULL,
+  date_to     TEXT NOT NULL,
+  status      TEXT NOT NULL,
+  facts       TEXT NOT NULL,
+  ai          TEXT,
+  markdown    TEXT,
+  model       TEXT,
+  error       TEXT,
+  created_at  TEXT NOT NULL,
+  started_at  TEXT,
+  finished_at TEXT
+);
+
+-- Nhật ký worker cho trang AI và toast: sync có gì thay đổi, AI xong task nào, báo cáo, lỗi.
+-- kind: sync | ai | report | error
+CREATE TABLE IF NOT EXISTS activity_log (
+  id     INTEGER PRIMARY KEY AUTOINCREMENT,
+  at     TEXT NOT NULL,
+  kind   TEXT NOT NULL,
+  title  TEXT NOT NULL,
+  detail TEXT
+);
+
+-- Tệp đính kèm của task (danh sách lấy từ Backlog khi cần xem ảnh).
+CREATE TABLE IF NOT EXISTS attachments (
+  issue_id   INTEGER NOT NULL,
+  id         INTEGER NOT NULL,
+  name       TEXT NOT NULL,
+  size       INTEGER,
+  fetched_at TEXT NOT NULL,
+  PRIMARY KEY (issue_id, id)
+);
+
+-- Lỗi AI theo task, để lùi lại thay vì gọi lại liên tục.
+CREATE TABLE IF NOT EXISTS ai_failures (
+  issue_id    INTEGER PRIMARY KEY,
+  error       TEXT NOT NULL,
+  attempts    INTEGER NOT NULL DEFAULT 1,
+  retry_after TEXT NOT NULL
+);
 `;
 
 const globalForDb = globalThis as typeof globalThis & { __backlogLocalDb?: DatabaseSync };
@@ -146,8 +226,32 @@ export function getDb(): DatabaseSync {
   const db = new Database(path.join(config.dataDir, 'backlog-local.sqlite'));
   db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
+  migrate(db);
   globalForDb.__backlogLocalDb = db;
   return db;
+}
+
+// Cột thêm sau khi DB đã có dữ liệu (CREATE TABLE IF NOT EXISTS không tự thêm cột).
+function migrate(db: DatabaseSync): void {
+  const columns = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name);
+  if (!columns('issues').includes('created_by')) {
+    db.exec('ALTER TABLE issues ADD COLUMN created_by TEXT');
+    // Lấy lại toàn bộ task một lần để điền người tạo cho task cũ.
+    db.exec("DELETE FROM sync_state WHERE key LIKE 'issues_synced_at:%'");
+  }
+}
+
+/** Ghi một dòng nhật ký worker (trang AI và toast đọc bảng này). */
+export function logActivity(kind: 'sync' | 'ai' | 'report' | 'error', title: string, detail?: unknown): void {
+  const db = getDb();
+  db.prepare('INSERT INTO activity_log (at, kind, title, detail) VALUES (?, ?, ?, ?)').run(
+    new Date().toISOString(),
+    kind,
+    title,
+    detail === undefined ? null : JSON.stringify(detail),
+  );
+  // Giữ 2000 dòng gần nhất.
+  db.prepare('DELETE FROM activity_log WHERE id <= (SELECT MAX(id) FROM activity_log) - 2000').run();
 }
 
 export function inTransaction<T>(db: DatabaseSync, work: () => T): T {

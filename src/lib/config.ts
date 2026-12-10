@@ -49,6 +49,10 @@ export const config = {
     hostHeader: process.env.AI_HOST_HEADER || '',
     apiKey: process.env.AI_API_KEY || '',
     timeoutMs: positiveNumber(process.env.AI_TIMEOUT_SECONDS, 180) * 1000,
+    // Tự dịch/diễn giải nền cho task chưa đóng cập nhật trong N ngày; task Nin mở trên UI luôn được ưu tiên.
+    autoEnabled: process.env.AI_AUTO !== '0',
+    autoDays: positiveNumber(process.env.AI_AUTO_DAYS, 30),
   },
-  syncIntervalMs: positiveNumber(process.env.SYNC_INTERVAL_MINUTES, 5) * 60_000,
+  // Chu kỳ đồng bộ Backlog + GitLab (phút), mặc định 15.
+  syncIntervalMs: positiveNumber(process.env.SYNC_INTERVAL_MINUTES, 15) * 60_000,
 };

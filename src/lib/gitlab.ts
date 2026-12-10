@@ -147,3 +147,13 @@ export async function branchesContaining(projectId: number, sha: string): Promis
   });
   return refs.map((ref) => ref.name);
 }
+
+export interface GitlabNote {
+  author: { username: string };
+  body: string;
+  system: boolean;
+  created_at: string;
+}
+
+export const listMrNotes = (projectId: number, iid: number) =>
+  getAll<GitlabNote>(`/projects/${projectId}/merge_requests/${iid}/notes`, { sort: 'asc', order_by: 'created_at' });

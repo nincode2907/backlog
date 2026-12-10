@@ -24,6 +24,8 @@ export interface BacklogIssue {
   issueType: { name: string } | null;
   priority: { name: string } | null;
   assignee: { id: number; name: string } | null;
+  createdUser: { name: string } | null;
+  updatedUser: { name: string } | null;
   dueDate: string | null;
   created: string;
   updated: string;
@@ -53,6 +55,10 @@ function retryDelayMs(response: Response): number {
 
 // Thông báo lỗi không bao giờ chứa URL vì URL mang theo apiKey.
 async function request<T>(pathname: string, params: Array<[string, string]> = []): Promise<T> {
+  return (await (await requestRaw(pathname, params)).json()) as T;
+}
+
+async function requestRaw(pathname: string, params: Array<[string, string]> = []): Promise<Response> {
   if (!config.backlog.apiKey) throw new BacklogError('BACKLOG_API_KEY chưa được cấu hình');
   const url = new URL(`${config.backlog.spaceUrl}/api/v2${pathname}`);
   for (const [name, value] of params) url.searchParams.append(name, value);
@@ -70,7 +76,7 @@ async function request<T>(pathname: string, params: Array<[string, string]> = []
       continue;
     }
     if (!response.ok) throw new BacklogError(`Backlog ${pathname} trả về HTTP ${response.status}`, response.status);
-    return (await response.json()) as T;
+    return response;
   }
 }
 
@@ -128,4 +134,19 @@ export async function listComments(issueKey: string): Promise<BacklogComment[]> 
     minId = list[list.length - 1].id;
   }
   return [...byId.values()].sort((a, b) => a.id - b.id);
+}
+
+export interface BacklogAttachment {
+  id: number;
+  name: string;
+  size: number;
+}
+
+export const listAttachments = (issueKey: string) =>
+  request<BacklogAttachment[]>(`/issues/${encodeURIComponent(issueKey)}/attachments`);
+
+/** Tải nội dung một tệp đính kèm (chỉ đọc). */
+export async function downloadAttachment(issueKey: string, attachmentId: number): Promise<Buffer> {
+  const response = await requestRaw(`/issues/${encodeURIComponent(issueKey)}/attachments/${attachmentId}`);
+  return Buffer.from(await response.arrayBuffer());
 }
